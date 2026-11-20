@@ -466,7 +466,18 @@ def _write_json(path: Path, data: Dict[str, Any]) -> None:
     with temp.open("w", encoding="utf-8", newline="\n") as file:
         json.dump(data, file, ensure_ascii=False, indent=2)
         file.write("\n")
-    temp.replace(path)
+    for attempt in range(1, 11):
+        try:
+            temp.replace(path)
+            break
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) != 5 or attempt == 10:
+                raise
+            _log(
+                f"OUTPUT WRITE RETRY {path.name}: {exc}; "
+                f"attempt={attempt}/10, retrying in 1s"
+            )
+            time.sleep(1)
 
 
 def run_dry_run(
@@ -641,13 +652,15 @@ def run_full_pair(
                     )
                 if len(saved) % 8 == 0:
                     _write_pair_json(model, temperature, metadata, saved)
-            _write_pair_json(model, temperature, metadata, saved)
+            if run_completed:
+                _write_pair_json(model, temperature, metadata, saved)
             _log(
                 f"RUN DONE {model} temperature={temperature:g} "
                 f"{configuration} run={run_number}: "
                 f"{len(saved)}/1200 pair records; "
                 f"{run_completed}/{run_total} new interactions"
             )
+    _write_pair_json(model, temperature, metadata, saved)
     _log(f"PAIR DONE {model} temperature={temperature:g}: {len(saved)}/1200")
 
 
