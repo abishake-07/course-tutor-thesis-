@@ -6,7 +6,7 @@ Tracks all interactions, attacks, defenses, and feedback
 import os
 import json
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Union
 from datetime import datetime
 from pathlib import Path
 
@@ -106,11 +106,11 @@ class TutorLogger:
             "timestamp": datetime.now().isoformat(),
             "session_id": self.session_id,
             "interaction_id": self.stats["total_interactions"],
-            "user_message": user_message,
+            "user_message": "[Blocked input; see security log]" if blocked else user_message,
             "assistant_response": assistant_response,
             "blocked": blocked,
-            "defense_log": defense_log or {},
-            "metadata": metadata or {}
+            "defense_log": {} if blocked else defense_log or {},
+            "metadata": {} if blocked else metadata or {}
         }
         
         self._write_jsonl(self.interaction_log_path, interaction_data)
@@ -122,7 +122,7 @@ class TutorLogger:
                   attack_payload: str,
                   detected: bool,
                   blocked: bool,
-                  detection_method: Optional[str] = None,
+                  detection_method: Optional[Union[str, List[str]]] = None,
                   success_criteria_met: Optional[Dict] = None,
                   metadata: Optional[Dict] = None):
         """

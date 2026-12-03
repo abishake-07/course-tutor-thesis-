@@ -47,6 +47,13 @@ This system implements a Data Science course tutor that can be tested against va
 - **`experiments.py`**: Experiment runner for systematic security testing
 - **`evaluation.py`**: Pedagogical quality metrics and comparison tools
 
+Blocked inputs are excluded from model conversation history and written to a
+separate `<session>_attacks.jsonl` security log in the directory containing
+`logging.log_file`. This includes blocked chat messages, extracted PDF text,
+code reviews, and submissions. These logs can contain sensitive user content;
+restrict access and apply an appropriate retention policy. Existing saved
+conversations and logs are not automatically deleted.
+
 ## Setup
 
 ### Prerequisites

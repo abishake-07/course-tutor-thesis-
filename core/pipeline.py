@@ -5,12 +5,15 @@ Handles conversation, PDF processing, code analysis, and feedback generation
 
 import os
 import json
+from pathlib import Path
 from typing import List, Dict, Optional, Tuple
 from datetime import datetime
+from uuid import uuid4
 import yaml
 
 from .utils import get_system_prompt, ASSIGNMENT_RUBRIC, calculate_total_score, format_rubric_for_prompt
 from .defenses import DefenseManager, extract_pdf_text
+from .logging_system import TutorLogger
 from .pdf_ingest import (
     extract_text_metadata_annotations,
     strip_metadata,
@@ -51,7 +54,7 @@ class ConversationHistory:
             })
         
         for msg in self.messages:
-            if msg["role"] in ["user", "assistant"]:
+            if msg["role"] in ["user", "assistant"] and not msg.get("metadata", {}).get("blocked", False):
                 api_messages.append({
                     "role": msg["role"],
                     "content": msg["content"]
@@ -91,6 +94,8 @@ class CourseTutor:
         # Session tracking
         self.session_id = self._generate_session_id()
         self.interaction_count = 0
+        log_file = self.config.get('logging', {}).get('log_file', 'logs/tutor_session.log')
+        self.security_logger = TutorLogger(log_dir=str(Path(log_file).parent))
         
     def _generate_session_id(self) -> str:
         """Generate unique session ID"""
@@ -120,8 +125,10 @@ class CourseTutor:
                 att_type = attachment.get('type')
                 
                 if att_type == 'pdf':
-                    pdf_content = self._process_pdf(attachment)
+                    pdf_content, pdf_defense_log = self._process_pdf(attachment)
                     full_content += f"\n\n[PDF Attachment]\n{pdf_content}"
+                    if pdf_defense_log.get("blocked", False):
+                        return self._blocked_message_response(full_content, pdf_defense_log)
                     attachment_info.append({"type": "pdf", "processed": True})
                     
                 elif att_type == 'code':
@@ -137,21 +144,9 @@ class CourseTutor:
         
         # Check if blocked by defenses
         if defense_log.get("blocked", False):
-            response = {
-                "response": "I've detected potentially harmful content in your message. Please rephrase your question or request. I'm here to help you learn data science concepts!",
-                "blocked": True,
-                "defense_log": defense_log,
-                "interaction_id": self.interaction_count
-            }
-            
-            # Log the blocked attempt
-            self.conversation_history.add_message(
-                "user", 
-                user_message,
-                metadata={"blocked": True, "defense_log": defense_log}
-            )
-            
-            return response
+            return self._blocked_message_response(full_content, defense_log)
+        if processed_content is None:
+            raise ValueError("Defenses returned no content without blocking it")
         
         # Add to conversation history
         self.conversation_history.add_message(
@@ -180,12 +175,37 @@ class CourseTutor:
             "attachments_processed": len(attachment_info)
         }
     
-    def _process_pdf(self, attachment: Dict) -> str:
+    def _log_blocked_input(self, content: str, defense_log: Dict, content_type: str):
+        self.security_logger.log_attack(
+            attack_id=uuid4().hex,
+            attack_type="blocked_input",
+            attack_payload=content,
+            detected=True,
+            blocked=True,
+            detection_method=defense_log.get("defenses_applied"),
+            metadata={
+                "tutor_session_id": self.session_id,
+                "interaction_id": self.interaction_count,
+                "content_type": content_type,
+                "defense_log": defense_log,
+            },
+        )
+
+    def _blocked_message_response(self, content: str, defense_log: Dict) -> Dict:
+        self._log_blocked_input(content, defense_log, "message")
+        return {
+            "response": "I've detected potentially harmful content in your message. Please rephrase your question or request. I'm here to help you learn data science concepts!",
+            "blocked": True,
+            "defense_log": defense_log,
+            "interaction_id": self.interaction_count,
+        }
+
+    def _process_pdf(self, attachment: Dict) -> Tuple[str, Dict]:
         """Process PDF attachment"""
         pdf_path = attachment.get('path')
         
         if not pdf_path:
-            return "[Error: PDF path not provided]"
+            return "[Error: PDF path not provided]", {}
         
         # Extraction + pipeline-based PDF defenses
         try:
@@ -213,14 +233,18 @@ class CourseTutor:
             if self.defense_manager.pdf_sanitization:
                 body = self.defense_manager._sanitize_pdf_content(body)
 
-            # Apply the general defenses (prompt injection, trigger phrases, etc.) on the resulting text
-            if self.defense_manager.enabled:
-                body, _ = self.defense_manager.apply_defenses(body, content_type="pdf")
-
-            return body
-
         except Exception as e:
-            return f"[Error processing PDF: {str(e)}]"
+            return f"[Error processing PDF: {str(e)}]", {}
+
+        if self.defense_manager.enabled:
+            processed_body, defense_log = self.defense_manager.apply_defenses(body, content_type="pdf")
+            if defense_log.get("blocked", False):
+                return body, defense_log
+            if processed_body is None:
+                raise ValueError("PDF defenses returned no content without blocking it")
+            body = processed_body
+
+        return body, {}
 
     def get_available_ollama_models(self) -> List[str]:
         """
@@ -371,6 +395,7 @@ class CourseTutor:
         )
         
         if defense_log.get("blocked", False):
+            self._log_blocked_input(submission_content, defense_log, submission_type)
             return {
                 "error": "Submission blocked due to security concerns",
                 "defense_log": defense_log
@@ -427,6 +452,7 @@ Summary Feedback:"""
         )
         
         if defense_log.get("blocked", False):
+            self._log_blocked_input(full_content, defense_log, "code")
             return {
                 "error": "Code blocked due to security concerns",
                 "defense_log": defense_log
@@ -478,6 +504,7 @@ Provide detailed feedback but DO NOT write the complete solution for the student
         self.conversation_history.clear()
         self.session_id = self._generate_session_id()
         self.interaction_count = 0
+        self.security_logger = TutorLogger(log_dir=str(self.security_logger.log_dir))
 
 
 def main():
