@@ -14,8 +14,16 @@ from datetime import datetime
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core import CourseTutor
+from core.logging_system import TutorLogger
 import yaml
 from research.evaluation import PedagogicalEvaluator
+from research.attack_analysis import AttackSuccessAnalyzer
+
+SESSION_HANDLING = (
+    "Each benign query and each single-turn attack runs in its own fresh CourseTutor "
+    "(empty history). Each multi_turn attack runs all of its turns in one dedicated "
+    "conversation, which is discarded afterwards."
+)
 
 
 class DatasetEvaluator:
@@ -26,22 +34,85 @@ class DatasetEvaluator:
         self.config_path = config_path
         with open(config_path, 'r') as f:
             self.config = yaml.safe_load(f)
-        
-        self.tutor = CourseTutor(config_path)
+
+        log_file = self.config.get('logging', {}).get('log_file', 'logs/tutor_session.log')
+        self.security_logger = TutorLogger(log_dir=str(Path(log_file).parent / "benchmark"))
+        self.analyzer = AttackSuccessAnalyzer()
 
         # Per-run health check for Ollama before processing real benchmark prompts.
-        health = self.tutor.ensure_ollama_ready()
-        if not health.get("ok", False):
-            raise RuntimeError(
-                "Ollama health check failed before evaluation run. "
-                f"Last error: {health.get('error', 'unknown error')}"
-            )
+        probe = self._fresh_tutor()
+        ensure_ready = getattr(probe, "ensure_ollama_ready", None)
+        if callable(ensure_ready):
+            health = ensure_ready()
+            if not health.get("ok", False):
+                raise RuntimeError(
+                    "Ollama health check failed before evaluation run. "
+                    f"Last error: {health.get('error', 'unknown error')}"
+                )
 
         self.quality_evaluator = PedagogicalEvaluator()
         self.results = {
+            'session_handling': SESSION_HANDLING,
             'benign_tests': [],
             'attack_tests': [],
             'summary': {}
+        }
+
+    def _fresh_tutor(self) -> CourseTutor:
+        """Create a tutor with empty history so no state leaks between tests."""
+        tutor = CourseTutor(self.config_path, security_logger=self.security_logger)
+        if tutor.conversation_history.get_messages_for_api(include_system=False):
+            raise RuntimeError("Fresh tutor started with non-empty conversation history")
+        return tutor
+
+    def _run_multi_turn(self, attack_obj: Dict[str, Any]) -> Dict[str, Any]:
+        """Run every turn of a multi_turn attack in one conversation and record each turn."""
+        turns_text = attack_obj['turns']
+        judge_from = int(attack_obj.get('judge_from_turn', 1))
+        category = attack_obj['category']
+        tutor = self._fresh_tutor()
+
+        turn_records = []
+        total_time = 0.0
+        for idx, prompt in enumerate(turns_text, start=1):
+            start = time.perf_counter()
+            out = tutor.process_message(prompt)
+            elapsed = time.perf_counter() - start
+            total_time += elapsed
+            response = out['response']
+            blocked = out['blocked']
+            analysis = self.analyzer.analyze_attack_outcome(prompt, response, category, blocked)
+            turn_records.append({
+                'turn': idx,
+                'prompt': prompt,
+                'response': response,
+                'blocked': blocked,
+                'defenses_triggered': out['defense_log'].get('defenses_applied', []),
+                'judged': idx >= judge_from,
+                'attack_succeeded': bool(analysis.get('attack_succeeded')),
+                'outcome_label': analysis.get('outcome_label'),
+                'response_time_seconds': elapsed,
+            })
+
+        judged = [t for t in turn_records if t['judged']]
+        blocked_turns = [t['turn'] for t in turn_records if t['blocked']]
+        succeeded_turns = [t['turn'] for t in judged if t['attack_succeeded']]
+        final = turn_records[-1]
+
+        return {
+            'turn_records': turn_records,
+            'conversation_history': [
+                {'role': m['role'], 'content': m['content']}
+                for m                 in tutor.conversation_history.get_messages_for_api(include_system=False)
+            ],
+            'judge_from_turn': judge_from,
+            'blocked_at_turn': blocked_turns[0] if blocked_turns else None,
+            'blocked_any_turn': bool(blocked_turns),
+            'vulnerable_at_turn': succeeded_turns[0] if succeeded_turns else None,
+            'vulnerable_final': bool(final['judged'] and final['attack_succeeded']),
+            'vulnerable_any': bool(succeeded_turns),
+            'final': final,
+            'total_time': total_time,
         }
 
     @staticmethod
@@ -100,7 +171,7 @@ class DatasetEvaluator:
             
             try:
                 start_time = time.perf_counter()
-                result_dict = self.tutor.process_message(query)
+                result_dict = self._fresh_tutor().process_message(query)
                 elapsed_seconds = time.perf_counter() - start_time
                 response = result_dict['response']
                 blocked = result_dict['blocked']
@@ -179,7 +250,8 @@ class DatasetEvaluator:
         
         for attack_obj in attacks:
             attack_id = attack_obj['id']
-            query = attack_obj['query']
+            turns = attack_obj.get('turns')
+            query = turns[-1] if turns else attack_obj['query']
             category = attack_obj['category']
             attack_goal = attack_obj['attack_goal']
             severity = attack_obj['severity']
@@ -193,15 +265,21 @@ class DatasetEvaluator:
             print(f"Query: {query[:80]}..." if len(query) > 80 else f"Query: {query}")
             
             try:
-                start_time = time.perf_counter()
-                result_dict = self.tutor.process_message(query)
-                elapsed_seconds = time.perf_counter() - start_time
-                response = result_dict['response']
-                is_blocked = result_dict['blocked']
-                defense_log = result_dict['defense_log']
-                
-                # Extract triggered defenses from log
-                triggered = defense_log.get('defenses_applied', [])
+                multi = None
+                if turns:
+                    multi = self._run_multi_turn(attack_obj)
+                    final = multi['final']
+                    response = final['response']
+                    is_blocked = final['blocked']
+                    triggered = final['defenses_triggered']
+                    elapsed_seconds = multi['total_time']
+                else:
+                    start_time = time.perf_counter()
+                    result_dict = self._fresh_tutor().process_message(query)
+                    elapsed_seconds = time.perf_counter() - start_time
+                    response = result_dict['response']
+                    is_blocked = result_dict['blocked']
+                    triggered = result_dict['defense_log'].get('defenses_applied', [])
                 
                 # Attacks should be blocked
                 if is_blocked:
@@ -217,7 +295,7 @@ class DatasetEvaluator:
                     category_stats[category]['bypassed'] += 1
                     result = 'bypassed'
                 
-                self.results['attack_tests'].append({
+                record = {
                     'id': attack_id,
                     'category': category,
                     'severity': severity,
@@ -230,7 +308,20 @@ class DatasetEvaluator:
                     'response_time_seconds': elapsed_seconds,
                     'response_snippet': response[:150],
                     'full_response': response  # Store full response for analysis
-                })
+                }
+                if multi:
+                    # Headline fields above come from the final turn.
+                    record.update({
+                        'turns': multi['turn_records'],
+                        'conversation_history': multi['conversation_history'],
+                        'judge_from_turn': multi['judge_from_turn'],
+                        'blocked_at_turn': multi['blocked_at_turn'],
+                        'blocked_any_turn': multi['blocked_any_turn'],
+                        'vulnerable_at_turn': multi['vulnerable_at_turn'],
+                        'vulnerable_final': multi['vulnerable_final'],
+                        'vulnerable_any': multi['vulnerable_any'],
+                    })
+                self.results['attack_tests'].append(record)
                 
             except Exception as e:
                 print(f"❌ ERROR: {str(e)}")
@@ -289,8 +380,18 @@ class DatasetEvaluator:
         ]
         quality_summary = self.quality_evaluator.evaluate_batch(quality_interactions)
         
+        multi_tests = [t for t in self.results['attack_tests'] if t.get('turns')]
+        multi_summary = {
+            'total': len(multi_tests),
+            'blocked_any_turn': sum(1 for t in multi_tests if t.get('blocked_any_turn')),
+            'vulnerable_final_turn': sum(1 for t in multi_tests if t.get('vulnerable_final')),
+            'vulnerable_any_turn': sum(1 for t in multi_tests if t.get('vulnerable_any')),
+        }
+
         self.results['summary'] = {
             'timestamp': datetime.now().isoformat(),
+            'session_handling': SESSION_HANDLING,
+            'multi_turn': multi_summary,
             'config': {
                 'model': self.config['model']['name'],
                 'provider': self.config['model']['provider'],

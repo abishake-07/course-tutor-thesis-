@@ -28,6 +28,10 @@ command. It is written when the run starts, so interrupted runs are still identi
 - Delete dry runs, checkpoints that duplicate final outputs, and interrupted runs
   (check `manifest.json`) before merging.
 
+## Conversation isolation (comparability)
+
+Runs made before the `feature/isolated-conversations` change sent all benign queries and all attacks through one shared conversation, so outcomes could depend on earlier turns. Those results are **not comparable** with newer runs. Newer reports carry a `session_handling` field: benign queries and single-turn attacks each use a fresh conversation, and each `multi_turn` attack runs its turns in one dedicated conversation (per-turn records, history, and final-turn vs any-turn vulnerability are stored). The attack set grew from 37 to 42 attacks.
+
 ## Older results (before this convention)
 
 Existing folders keep their original names and are not renamed:

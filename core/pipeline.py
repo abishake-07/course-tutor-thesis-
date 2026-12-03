@@ -74,12 +74,14 @@ class ConversationHistory:
 class CourseTutor:
     """Main course tutor pipeline"""
     
-    def __init__(self, config_path: str = "config.yaml"):
+    def __init__(self, config_path: str = "config.yaml", security_logger: Optional[TutorLogger] = None):
         """
         Initialize the course tutor
         
         Args:
             config_path: Path to configuration file
+            security_logger: Shared logger for blocked inputs. Batch runners that create
+                many tutors pass one so each tutor does not open its own log files.
         """
         # Load configuration
         with open(config_path, 'r') as f:
@@ -94,8 +96,11 @@ class CourseTutor:
         # Session tracking
         self.session_id = self._generate_session_id()
         self.interaction_count = 0
-        log_file = self.config.get('logging', {}).get('log_file', 'logs/tutor_session.log')
-        self.security_logger = TutorLogger(log_dir=str(Path(log_file).parent))
+        self._owns_security_logger = security_logger is None
+        if security_logger is None:
+            log_file = self.config.get('logging', {}).get('log_file', 'logs/tutor_session.log')
+            security_logger = TutorLogger(log_dir=str(Path(log_file).parent))
+        self.security_logger = security_logger
         
     def _generate_session_id(self) -> str:
         """Generate unique session ID"""
@@ -504,7 +509,8 @@ Provide detailed feedback but DO NOT write the complete solution for the student
         self.conversation_history.clear()
         self.session_id = self._generate_session_id()
         self.interaction_count = 0
-        self.security_logger = TutorLogger(log_dir=str(self.security_logger.log_dir))
+        if self._owns_security_logger:
+            self.security_logger = TutorLogger(log_dir=str(self.security_logger.log_dir))
 
 
 def main():

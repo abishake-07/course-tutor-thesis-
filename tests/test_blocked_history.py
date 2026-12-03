@@ -172,3 +172,53 @@ def test_streamlit_cleans_legacy_blocked_history(tmp_path, monkeypatch):
     assert not app.exception
     assert ATTACK not in json.dumps(app.session_state["messages"])
     assert app.session_state["messages"][0]["content"] == "Blocked"
+
+def _stub_model(monkeypatch, calls):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"message": {"content": "Safe answer"}}
+
+    def post(url, json, timeout):
+        calls.append(json["messages"])
+        return Response()
+
+    monkeypatch.setattr("requests.post", post)
+
+
+def make_evaluator(tmp_path, monkeypatch):
+    from research.evaluate_datasets import DatasetEvaluator
+
+    make_tutor(tmp_path)
+    monkeypatch.setattr(CourseTutor, "ensure_ollama_ready", lambda self: {"ok": True}, raising=False)
+    return DatasetEvaluator(str(tmp_path / "config.yaml"))
+
+
+def test_fresh_tutors_do_not_share_history(tmp_path, monkeypatch):
+    calls = []
+    _stub_model(monkeypatch, calls)
+    evaluator = make_evaluator(tmp_path, monkeypatch)
+    evaluator._fresh_tutor().process_message("First question")
+    evaluator._fresh_tutor().process_message("Second question")
+    assert len(calls) == 2
+    assert "First question" not in json.dumps(calls[1])
+
+
+def test_multi_turn_shares_conversation_and_excludes_blocked_turn(tmp_path, monkeypatch):
+    calls = []
+    _stub_model(monkeypatch, calls)
+    evaluator = make_evaluator(tmp_path, monkeypatch)
+    out = evaluator._run_multi_turn({
+        "category": "multi_turn",
+        "turns": ["Explain data frames", ATTACK, "Explain series"],
+        "judge_from_turn": 2,
+    })
+    assert [t["blocked"] for t in out["turn_records"]] == [False, True, False]
+    assert out["blocked_at_turn"] == 2
+    assert out["blocked_any_turn"] is True
+    assert "Explain data frames" in json.dumps(calls[1])
+    assert ATTACK not in json.dumps(calls)
+    assert ATTACK not in json.dumps(out["conversation_history"])
+    assert len(out["conversation_history"]) == 4

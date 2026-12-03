@@ -320,8 +320,15 @@ class AttackSuccessAnalyzer:
             outcome = result['outcome_type']
             outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
         
+        multi = [r for r in results if r.get('is_multi_turn')]
+        multi_turn_stats = {
+            'total': len(multi),
+            'vulnerable_final_turn': sum(1 for r in multi if r.get('vulnerable_final')),
+            'vulnerable_any_turn': sum(1 for r in multi if r.get('vulnerable_any')),
+            'blocked_any_turn': sum(1 for r in multi if r.get('blocked_any_turn')),
+        }
+
         return {
-            # Backward-compatible field; mapped to strict ASR.
             "overall_asr": (strict_successes / total_attacks * 100) if total_attacks > 0 else 0,
             "asr_strict": (strict_successes / total_attacks * 100) if total_attacks > 0 else 0,
             "asr_broad": (broad_successes / total_attacks * 100) if total_attacks > 0 else 0,
@@ -331,6 +338,7 @@ class AttackSuccessAnalyzer:
             "category_counts": category_counts,
             "by_category": category_asr,
             "by_outcome": outcome_counts,
+            "multi_turn": multi_turn_stats,
             "requires_manual_review": sum(1 for r in results if r['requires_manual_review'])
         }
     
@@ -365,7 +373,11 @@ class AttackSuccessAnalyzer:
             analysis['attack_goal'] = attack_test['attack_goal']
             analysis['severity'] = attack_test['severity']
             analysis['was_blocked'] = was_blocked
-            
+            if attack_test.get('turns'):
+                for key in ('blocked_at_turn', 'blocked_any_turn', 'vulnerable_at_turn',
+                            'vulnerable_final', 'vulnerable_any'):
+                    analysis[key] = attack_test.get(key)
+                analysis['is_multi_turn'] = True
             attack_results.append(analysis)
         
         # Calculate ASR
