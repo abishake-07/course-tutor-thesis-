@@ -56,6 +56,17 @@ class ComprehensiveBenchmark:
         self.output_root = Path(output_root)
         self.results = {}
         self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.configs_requested = None
+
+        with open(config_path, 'r') as f:
+            self.temperature = yaml.safe_load(f).get('model', {}).get('temperature')
+
+        # One self-describing folder per invocation, e.g.
+        # results/benchmarks/phi-mini_temp0_baseline10_epochs10_20260715_122650
+        self.run_dir = self.output_root / "benchmarks" / (
+            f"{model_name}_temp{self.temperature}_baseline{self.baseline_runs}"
+            f"_epochs{self.epochs}_{self.timestamp}"
+        )
         
     def save_config(self, defense_config: Dict):
         """Save defense configuration to config.yaml."""
@@ -79,9 +90,9 @@ class ComprehensiveBenchmark:
         # Determine category and create output directory
         category = DEFENSE_CATEGORIES.get(config_name, "other")
         if config_name == "baseline" and run_index is not None:
-            output_dir = self.output_root / self.model_name / "baseline-run"
+            output_dir = self.run_dir / "baseline-run"
         else:
-            output_dir = self.output_root / self.model_name / category
+            output_dir = self.run_dir / category
         output_dir.mkdir(parents=True, exist_ok=True)
         
         # Generate filename with timestamp
@@ -245,9 +256,9 @@ class ComprehensiveBenchmark:
         }
 
         if config_name == "baseline":
-            output_dir = self.output_root / self.model_name / "baseline-run"
+            output_dir = self.run_dir / "baseline-run"
         else:
-            output_dir = self.output_root / self.model_name / category
+            output_dir = self.run_dir / category
 
         return {
             "config": config_obj.config,
@@ -271,7 +282,9 @@ class ComprehensiveBenchmark:
             configs_to_test: List of config names to test, or None for all
         """
         all_configs = get_all_configs()
-        
+        self.configs_requested = configs_to_test
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self._write_manifest(self.run_dir)        
         if configs_to_test:
             configs = {k: v for k, v in all_configs.items() if k in configs_to_test}
         else:
@@ -328,9 +341,35 @@ class ComprehensiveBenchmark:
         # Generate comparison report
         self._generate_comparison_report()
     
+    def _write_manifest(self, output_dir: Path):
+        """Record how this run was produced so results stay reproducible."""
+        import subprocess
+
+        try:
+            commit = subprocess.run(
+                ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            commit = None
+
+        manifest = {
+            "run_id": output_dir.name,
+            "started": self.timestamp,
+            "model": self.model_name,
+            "ollama_model": OLLAMA_MODEL_NAMES.get(self.model_name, self.model_name),
+            "temperature": self.temperature,
+            "baseline_runs": self.baseline_runs,
+            "epochs": self.epochs,
+            "configs_requested": self.configs_requested or "all",
+            "git_commit": commit,
+            "command": " ".join(sys.argv),
+        }
+        with open(output_dir / "manifest.json", "w") as f:
+            json.dump(manifest, f, indent=2)
+
     def _generate_comparison_report(self):
         """Generate comprehensive comparison report organized by category."""
-        output_dir = self.output_root / self.model_name
+        output_dir = self.run_dir
         output_dir.mkdir(parents=True, exist_ok=True)
         
         report_path = output_dir / f"comprehensive_benchmark_report_{self.timestamp}.json"
@@ -482,9 +521,8 @@ def main():
     print("\n\n" + "="*100)
     print(" "*30 + "ALL BENCHMARKS COMPLETE!")
     print("="*100)
-    print("\nResults organized by model and defense category:")
-    for model in models:
-        print(f"  - {model}: {args.output_root}/{model}/")
+    print("\nResults organized by run folder and defense category:")
+    print(f"  - {args.output_root}/benchmarks/<model>_temp<T>_baseline<B>_epochs<E>_<timestamp>/")
     print("\n" + "="*100)
 
 
