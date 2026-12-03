@@ -4,7 +4,7 @@ Used to measure trade-offs between security and educational effectiveness
 """
 
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List
 from dataclasses import dataclass
 
 from research.rubric_checker import RubricComplianceChecker

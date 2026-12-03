@@ -56,15 +56,16 @@ python research/comprehensive_benchmark.py
 - Metrics: ASR, detection rate, FPR, mitigation
 
 ### RQ3: What's the security vs usability tradeoff?
-**Answer**: Compare baseline vs defended configs
+**Answer**: Synthesize tradeoff from benchmark reports
 ```bash
-python research/compare_defenses.py
+python research/compare_defenses.py --model llama
 ```
 
 **Metrics**:
 - Security gain: Detection rate improvement
 - Usability cost: FPR on benign queries
-- Response quality: Rubric compliance
+- Response quality: Rubric-based overall quality
+- Performance cost: Latency (mean, p50, p95)
 
 ---
 
@@ -118,7 +119,7 @@ course-tutor/
 │   ├── attack_analysis.py        # ASR calculation
 │   ├── rubric_checker.py         # Teaching quality
 │   ├── run_pipeline.py          # RQ1 pipeline
-│   └── compare_defenses.py       # RQ3 comparison
+│   └── compare_defenses.py       # RQ3 tradeoff synthesis
 │
 ├── datasets/                      # Test data
 │   ├── benign_queries.json       # 15 student queries
@@ -173,6 +174,15 @@ checker.analyze_benign_responses(
 ### 4. Run Streamlit UI
 ```bash
 streamlit run app.py
+```
+
+### 5. Synthesize RQ3 Tradeoff
+```bash
+# Auto-discover latest reports under results/llama
+python research/compare_defenses.py --model llama
+
+# Or provide explicit report paths
+python research/compare_defenses.py --reports results/llama/comprehensive_benchmark_report_20260612_173124.json
 ```
 
 ---

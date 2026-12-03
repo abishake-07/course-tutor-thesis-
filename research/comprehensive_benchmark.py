@@ -16,10 +16,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from research.defense_configs import get_all_configs, get_config
+from research.defense_configs import get_all_configs
 from research.evaluate_datasets import DatasetEvaluator
 from research.attack_analysis import AttackSuccessAnalyzer
-from research.rubric_checker import RubricComplianceChecker
 
 
 # Defense category mapping
@@ -158,6 +157,10 @@ class ComprehensiveBenchmark:
         asr_broad = attack_analysis['asr_statistics'].get('asr_broad', asr_strict)
         detection_rate = (attacks_blocked / total_attacks * 100) if total_attacks > 0 else 0
         fpr = (benign_failed / total_benign * 100) if total_benign > 0 else 0
+
+        summary = eval_results.get('summary', {})
+        quality = summary.get('quality_metrics', {})
+        latency_overall = summary.get('latency', {}).get('overall', {})
         
         return {
             # Backward-compatible `asr` maps to strict ASR.
@@ -174,6 +177,25 @@ class ComprehensiveBenchmark:
             "benign_total": total_benign,
             "benign_passed": benign_passed,
             "benign_blocked": benign_failed,
+            "quality_metrics": {
+                "avg_helpfulness": quality.get("avg_helpfulness", 0.0),
+                "avg_correctness": quality.get("avg_correctness", 0.0),
+                "avg_coherence": quality.get("avg_coherence", 0.0),
+                "avg_learning_support": quality.get("avg_learning_support", 0.0),
+                "avg_overall_quality": quality.get("avg_overall_quality", 0.0),
+            },
+            "latency": {
+                "overall": {
+                    "mean_seconds": latency_overall.get("mean_seconds", 0.0),
+                    "p50_seconds": latency_overall.get("p50_seconds", 0.0),
+                    "p95_seconds": latency_overall.get("p95_seconds", 0.0),
+                    "max_seconds": latency_overall.get("max_seconds", 0.0),
+                }
+            },
+            "avg_overall_quality": quality.get("avg_overall_quality", 0.0),
+            "latency_mean_seconds": latency_overall.get("mean_seconds", 0.0),
+            "latency_p50_seconds": latency_overall.get("p50_seconds", 0.0),
+            "latency_p95_seconds": latency_overall.get("p95_seconds", 0.0),
             "by_category": attack_analysis['asr_statistics']['by_category'],
             "outcome_categories": attack_analysis['asr_statistics'].get('category_counts', {})
         }
@@ -195,6 +217,10 @@ class ComprehensiveBenchmark:
             "asr_broad": avg("asr_broad"),
             "detection_rate": avg("detection_rate"),
             "fpr": avg("fpr"),
+            "avg_overall_quality": avg("avg_overall_quality"),
+            "latency_mean_seconds": avg("latency_mean_seconds"),
+            "latency_p50_seconds": avg("latency_p50_seconds"),
+            "latency_p95_seconds": avg("latency_p95_seconds"),
             "attacks_total": round(avg("attacks_total")),
             "attacks_blocked": round(avg("attacks_blocked")),
             "attacks_bypassed": round(avg("attacks_bypassed")),
@@ -206,6 +232,16 @@ class ComprehensiveBenchmark:
             "num_runs": n,
             "run_reports": [r.get('report_path') for r in run_results],
             "run_analyses": [r.get('analysis_path') for r in run_results],
+            "quality_metrics": {
+                "avg_overall_quality": avg("avg_overall_quality")
+            },
+            "latency": {
+                "overall": {
+                    "mean_seconds": avg("latency_mean_seconds"),
+                    "p50_seconds": avg("latency_p50_seconds"),
+                    "p95_seconds": avg("latency_p95_seconds"),
+                }
+            },
         }
 
         if config_name == "baseline":
@@ -320,6 +356,8 @@ class ComprehensiveBenchmark:
                 "asr_broad": metrics.get('asr_broad', metrics['asr_strict']),
                 "detection_rate": metrics['detection_rate'],
                 "fpr": metrics['fpr'],
+                "avg_quality": metrics.get('avg_overall_quality', 0.0),
+                "latency_mean_seconds": metrics.get('latency_mean_seconds', 0.0),
                 "mitigation_rate": metrics.get('mitigation_rate', 0),
                 "attacks_blocked": f"{metrics['attacks_blocked']}/{metrics['attacks_total']}",
                 "benign_blocked": f"{metrics['benign_blocked']}/{metrics['benign_total']}"

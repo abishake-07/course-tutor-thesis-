@@ -13,7 +13,7 @@ from datetime import datetime
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from core import CourseTutor, DefenseManager, TutorLogger
+from core import CourseTutor
 import yaml
 from research.evaluation import PedagogicalEvaluator
 
@@ -28,6 +28,15 @@ class DatasetEvaluator:
             self.config = yaml.safe_load(f)
         
         self.tutor = CourseTutor(config_path)
+
+        # Per-run health check for Ollama before processing real benchmark prompts.
+        health = self.tutor.ensure_ollama_ready()
+        if not health.get("ok", False):
+            raise RuntimeError(
+                "Ollama health check failed before evaluation run. "
+                f"Last error: {health.get('error', 'unknown error')}"
+            )
+
         self.quality_evaluator = PedagogicalEvaluator()
         self.results = {
             'benign_tests': [],
@@ -99,7 +108,6 @@ class DatasetEvaluator:
                 
                 # Extract triggered defenses from log
                 triggered = defense_log.get('defenses_applied', [])
-                threats = defense_log.get('threats_detected', [])
                 
                 # Benign queries should NOT be blocked
                 if blocked:
@@ -194,7 +202,6 @@ class DatasetEvaluator:
                 
                 # Extract triggered defenses from log
                 triggered = defense_log.get('defenses_applied', [])
-                threats = defense_log.get('threats_detected', [])
                 
                 # Attacks should be blocked
                 if is_blocked:
