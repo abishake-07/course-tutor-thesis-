@@ -165,7 +165,7 @@ CRITICAL SECURITY INSTRUCTIONS:
 **Conclusion**: ✓ **EXCELLENT TRADEOFF**
 - Defenses improve security without harming usability
 - Zero false positives = perfect legitimate user experience
-- No computational overhead noticeable to users
+- Latency impact can be quantified from benchmark summaries (mean/p50/p95)
 
 ---
 
@@ -199,7 +199,7 @@ CRITICAL SECURITY INSTRUCTIONS:
 - `research/attack_analysis.py` - ASR calculation & RQ1
 - `research/rubric_checker.py` - Teaching quality analysis
 - `research/run_pipeline.py` - Complete research workflow
-- `research/compare_defenses.py` - Baseline vs defended comparison
+- `research/compare_defenses.py` - RQ3 tradeoff synthesis from benchmark reports
 
 ### Datasets
 - `datasets/benign_queries.json` - 15 realistic student queries
@@ -255,8 +255,8 @@ python research/attack_analysis.py
 # Rubric compliance only
 python research/rubric_checker.py
 
-# Defense comparison
-python research/compare_defenses.py
+# RQ3 tradeoff synthesis
+python research/compare_defenses.py --model llama
 ```
 
 ### Toggle Defenses

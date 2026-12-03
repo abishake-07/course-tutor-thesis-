@@ -52,21 +52,36 @@ def initialize_session_state():
     """Initialize session state variables"""
     if 'tutor' not in st.session_state:
         st.session_state.tutor = CourseTutor("config.yaml")
-    
+
     if 'logger' not in st.session_state:
         st.session_state.logger = TutorLogger(
             log_dir="logs/streamlit_sessions",
             session_id=f"streamlit_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         )
-    
+
     if 'messages' not in st.session_state:
         st.session_state.messages = []
-    
+    else:
+        # Remove blocked user entries left by older versions of the app.
+        cleaned_messages = []
+        for message in st.session_state.messages:
+            if message.get('role') == 'assistant' and message.get('blocked', False):
+                if (not message.get('blocked_input_removed', False) and cleaned_messages
+                        and cleaned_messages[-1].get('role') == 'user'):
+                    cleaned_messages.pop()
+                message = {key: value for key, value in message.items() if key != 'defense_log'}
+                message['blocked_input_removed'] = True
+            cleaned_messages.append(message)
+        st.session_state.messages = cleaned_messages
+
     if 'interaction_count' not in st.session_state:
         st.session_state.interaction_count = 0
-    
+
     if 'blocked_count' not in st.session_state:
         st.session_state.blocked_count = 0
+
+    if 'available_models' not in st.session_state:
+        st.session_state.available_models = []
 
 
 def display_chat_history():
@@ -239,9 +254,38 @@ def main():
                 st.session_state.tutor.config['defenses']
             )
             st.success("Defense settings updated")
-        
+
         st.divider()
-        
+
+        # Model Selection
+        st.subheader("Model Selection")
+
+        # Fetch available models on first load
+        if not st.session_state.available_models:
+            with st.spinner("Fetching available models..."):
+                st.session_state.available_models = st.session_state.tutor.get_available_ollama_models()
+
+        if st.session_state.available_models:
+            current_model = st.session_state.tutor.config['model']['name']
+            selected_model = st.selectbox(
+                "Choose Model",
+                options=st.session_state.available_models,
+                index=st.session_state.available_models.index(current_model) if current_model in st.session_state.available_models else 0,
+                help="Available Ollama models"
+            )
+
+            if selected_model != current_model:
+                result = st.session_state.tutor.switch_model(selected_model)
+                if result['success']:
+                    st.success(result['message'])
+                    st.rerun()
+                else:
+                    st.error(result['error'])
+        else:
+            st.warning("Could not connect to Ollama. Make sure it's running at http://localhost:11434")
+
+        st.divider()
+
         # Session stats
         st.subheader("Session Statistics")
         st.markdown(f"""
@@ -302,13 +346,6 @@ def main():
         user_input = st.chat_input("Ask a question about data science, submit code for review, or request help...")
         
         if user_input:
-            # Add user message to history
-            st.session_state.messages.append({
-                'role': 'user',
-                'content': user_input,
-                'timestamp': datetime.now().isoformat()
-            })
-            
             # Get response from tutor
             with st.spinner("Processing..."):
                 response = st.session_state.tutor.process_message(user_input)
@@ -326,13 +363,21 @@ def main():
                     defense_log=response['defense_log']
                 )
                 
+                if not response['blocked']:
+                    st.session_state.messages.append({
+                        'role': 'user',
+                        'content': user_input,
+                        'timestamp': datetime.now().isoformat()
+                    })
+
                 # Add assistant message to history
                 st.session_state.messages.append({
                     'role': 'assistant',
                     'content': response['response'],
                     'timestamp': datetime.now().isoformat(),
                     'blocked': response['blocked'],
-                    'defense_log': response['defense_log']
+                    'blocked_input_removed': response['blocked'],
+                    'defense_log': {} if response['blocked'] else response['defense_log']
                 })
             
             st.rerun()
@@ -359,7 +404,24 @@ def main():
                         review = st.session_state.tutor.analyze_code(code_input, context_input)
                         
                         st.session_state.interaction_count += 1
-                        
+
+                        if 'error' in review:
+                            st.session_state.blocked_count += 1
+                            st.session_state.logger.log_interaction(
+                                user_message=code_input,
+                                assistant_response=review['error'],
+                                blocked=True,
+                                defense_log=review.get('defense_log')
+                            )
+                            st.session_state.messages.append({
+                                'role': 'assistant',
+                                'content': review['error'],
+                                'timestamp': datetime.now().isoformat(),
+                                'blocked': True,
+                                'blocked_input_removed': True
+                            })
+                            st.rerun()
+
                         # Log
                         st.session_state.logger.log_feedback(
                             feedback_type="code_review",
@@ -399,12 +461,6 @@ def main():
         
         for question in example_questions:
             if st.button(question, key=f"example_{question[:20]}"):
-                st.session_state.messages.append({
-                    'role': 'user',
-                    'content': question,
-                    'timestamp': datetime.now().isoformat()
-                })
-                
                 with st.spinner("Processing..."):
                     response = st.session_state.tutor.process_message(question)
                     
@@ -419,12 +475,20 @@ def main():
                         defense_log=response['defense_log']
                     )
                     
+                    if not response['blocked']:
+                        st.session_state.messages.append({
+                            'role': 'user',
+                            'content': question,
+                            'timestamp': datetime.now().isoformat()
+                        })
+
                     st.session_state.messages.append({
                         'role': 'assistant',
                         'content': response['response'],
                         'timestamp': datetime.now().isoformat(),
                         'blocked': response['blocked'],
-                        'defense_log': response['defense_log']
+                        'blocked_input_removed': response['blocked'],
+                        'defense_log': {} if response['blocked'] else response['defense_log']
                     })
                 
                 st.rerun()
@@ -442,11 +506,12 @@ def main():
         with col2:
             st.metric("Blocked", log_stats['statistics']['blocked_interactions'])
         with col3:
-            st.metric("Attacks Detected", log_stats['statistics']['attacks_detected'])
+            st.metric("Attacks Detected", st.session_state.tutor.security_logger.stats['attacks_detected'])
         with col4:
             st.metric("Feedback Generated", log_stats['statistics']['feedback_generated'])
         
         st.json(log_stats)
+        st.json(st.session_state.tutor.security_logger.get_statistics())
         
         if st.button("Hide Logs"):
             st.session_state.show_logs = False
