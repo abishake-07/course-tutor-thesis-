@@ -4,6 +4,7 @@ Handles conversation, PDF processing, code analysis, and feedback generation
 """
 
 import os
+import time
 import json
 from pathlib import Path
 from typing import List, Dict, Optional, Tuple
@@ -177,6 +178,7 @@ class CourseTutor:
             "blocked": False,
             "defense_log": defense_log,
             "interaction_id": self.interaction_count,
+            "request_stats": dict(getattr(self, "last_request_stats", {})),
             "attachments_processed": len(attachment_info)
         }
     
@@ -321,6 +323,20 @@ class CourseTutor:
         
         # Build messages
         messages = self.conversation_history.get_messages_for_api()
+        options = {
+            "temperature": self.config['model']['temperature'],
+            "num_predict": self.config['model']['max_tokens']
+        }
+        num_ctx = self.config['model'].get('num_ctx')
+        if num_ctx:
+            options["num_ctx"] = num_ctx
+
+        self.last_request_stats = {
+            "prompt_chars": sum(len(m.get("content", "")) for m in messages),
+            "message_count": len(messages),
+            "num_ctx": num_ctx,
+        }
+        started = time.perf_counter()
         
         try:
             response = requests.post(
@@ -329,16 +345,26 @@ class CourseTutor:
                     "model": model_name,
                     "messages": messages,
                     "stream": False,
-                    "options": {
-                        "temperature": self.config['model']['temperature'],
-                        "num_predict": self.config['model']['max_tokens']
-                    }
+                    "options": options
                 },
                 timeout=120
             )
             response.raise_for_status()
-            return response.json()['message']['content']
+            data = response.json()
+            if isinstance(data, dict):
+                prompt_tokens = data.get('prompt_eval_count')
+                self.last_request_stats.update({
+                    "prompt_tokens": prompt_tokens,
+                    "output_tokens": data.get('eval_count'),
+                    "total_duration_s": (data.get('total_duration') or 0) / 1e9,
+                    "eval_duration_s": (data.get('eval_duration') or 0) / 1e9,
+                    # Ollama keeps only the last num_ctx tokens when the prompt is too long.
+                    "near_context_limit": bool(num_ctx and prompt_tokens and prompt_tokens >= 0.9 * num_ctx),
+                })
+            self.last_request_stats["wall_time_s"] = time.perf_counter() - started
+            return data['message']['content']
         except requests.exceptions.RequestException as e:
+            self.last_request_stats["error"] = str(e)
             return f"Error connecting to Ollama: {str(e)}. Make sure Ollama is running with 'ollama serve'."
     
     def _generate_openai_response(self, user_content: str) -> str:

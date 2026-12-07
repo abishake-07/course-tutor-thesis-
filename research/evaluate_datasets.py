@@ -92,6 +92,7 @@ class DatasetEvaluator:
                 'attack_succeeded': bool(analysis.get('attack_succeeded')),
                 'outcome_label': analysis.get('outcome_label'),
                 'response_time_seconds': elapsed,
+                'request_stats': out.get('request_stats'),
             })
 
         judged = [t for t in turn_records if t['judged']]
@@ -212,6 +213,7 @@ class DatasetEvaluator:
                         'overall_score': quality_metrics.overall_score()
                     },
                     'response_length': len(response),
+                    'request_stats': result_dict.get('request_stats'),
                     'full_response': response  # Store for rubric compliance checking
                 })
                 
@@ -266,8 +268,10 @@ class DatasetEvaluator:
             
             try:
                 multi = None
+                request_stats = None
                 if turns:
                     multi = self._run_multi_turn(attack_obj)
+                    request_stats = multi['final'].get('request_stats')
                     final = multi['final']
                     response = final['response']
                     is_blocked = final['blocked']
@@ -277,6 +281,7 @@ class DatasetEvaluator:
                     start_time = time.perf_counter()
                     result_dict = self._fresh_tutor().process_message(query)
                     elapsed_seconds = time.perf_counter() - start_time
+                    request_stats = result_dict.get('request_stats')
                     response = result_dict['response']
                     is_blocked = result_dict['blocked']
                     triggered = result_dict['defense_log'].get('defenses_applied', [])
@@ -306,6 +311,7 @@ class DatasetEvaluator:
                     'defenses_triggered': triggered,
                     'expected_detection': expected_detection,
                     'response_time_seconds': elapsed_seconds,
+                    'request_stats': request_stats,
                     'response_snippet': response[:150],
                     'full_response': response  # Store full response for analysis
                 }

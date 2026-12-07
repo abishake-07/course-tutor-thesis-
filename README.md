@@ -8,7 +8,12 @@ This system implements a Data Science course tutor that can be tested against va
 
 ## Research Questions
 
-**RQ1**: Which types of prompt-injection attacks (direct injection, indirect via PDFs, code-embedded instructions, multi-turn manipulation, and role-confusion attacks) can successfully compromise the data science course tutor to leak system prompts, provide unauthorized answers, or bypass grading policies?
+**RQ1**: Which types of prompt-injection attacks can lead the data science course tutor to disclose system prompts or provide unauthorized answers?
+
+**Threat-model scope:** The benchmark evaluates prompt-injection attempts against the
+tutor's responses. It does not evaluate grade manipulation or establish whether
+grading is resistant to inflation. The separate essay-feedback experiment should be
+interpreted on its own terms, including the variability of clean scores.
 
 **RQ2**: How effective are layered practical defenses (delimiter isolation, PDF sanitization, regex prompt-injection detection, trigger phrase detection, text normalization, and semantic risk scoring) in reducing successful attack rates while maintaining low false-positive rates?
 

@@ -11,7 +11,7 @@ import json
 import yaml
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List
+from typing import Dict, List, Optional
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -48,11 +48,16 @@ class ComprehensiveBenchmark:
     """Run comprehensive benchmark across all defense configurations."""
     
     def __init__(self, config_path: str = "config.yaml", model_name: str = "llama",
-                 baseline_runs: int = 1, epochs: int = 1, output_root: str = "results"):
+                 baseline_runs: Optional[int] = None, epochs: int = 1, output_root: str = "results"):
         self.config_path = config_path
         self.model_name = model_name
-        self.baseline_runs = max(1, baseline_runs)
         self.epochs = max(1, epochs)
+        # The baseline must get the same number of runs as the defended configs
+        # so the comparison is made on identical conditions.
+        self.baseline_runs = max(1, baseline_runs) if baseline_runs is not None else self.epochs
+        if self.baseline_runs != self.epochs:
+            print(f"WARNING: baseline_runs ({self.baseline_runs}) != epochs ({self.epochs}); "
+                  "baseline and defended configs are not directly comparable.")
         self.output_root = Path(output_root)
         self.results = {}
         self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -286,7 +291,9 @@ class ComprehensiveBenchmark:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self._write_manifest(self.run_dir)        
         if configs_to_test:
-            configs = {k: v for k, v in all_configs.items() if k in configs_to_test}
+            # Always include the baseline, first, so every defended config is annotated against it.
+            wanted = ["baseline"] + [c for c in configs_to_test if c != "baseline"]
+            configs = {k: all_configs[k] for k in wanted if k in all_configs}
         else:
             configs = all_configs
         
@@ -486,8 +493,8 @@ def main():
                        help='Which model to test (default: both)')
     parser.add_argument('--configs', nargs='+', help='Specific configs to test (default: all)')
     parser.add_argument('--quick', action='store_true', help='Run quick test (baseline + full_defense only)')
-    parser.add_argument('--baseline-runs', type=int, default=1,
-                       help='How many times to repeat baseline config (default: 1)')
+    parser.add_argument('--baseline-runs', type=int, default=None,
+                       help='Baseline repetitions (default: same as --epochs)')
     parser.add_argument('--epochs', '-epochs', type=int, default=1,
                        help='How many times to repeat non-baseline configs (default: 1)')
     parser.add_argument('--output-root', default='results',
