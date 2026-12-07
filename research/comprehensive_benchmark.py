@@ -168,6 +168,8 @@ class ComprehensiveBenchmark:
         """
         total_attacks = attacks_blocked + attacks_bypassed
         total_benign = benign_passed + benign_failed
+        if not total_attacks or not total_benign:
+            raise RuntimeError("Cannot calculate benchmark metrics without completed benign and attack requests")
         
         asr_strict = attack_analysis['asr_statistics'].get('asr_strict', attack_analysis['asr_statistics']['overall_asr'])
         asr_broad = attack_analysis['asr_statistics'].get('asr_broad', asr_strict)
@@ -185,6 +187,8 @@ class ComprehensiveBenchmark:
             "asr_broad": asr_broad,
             "detection_rate": detection_rate,
             "fpr": fpr,
+            "detector_block_rate_benign": fpr,
+            "benign_refusal_candidates_unverified": summary['benign_queries']['refusal_candidates_unverified'],
             "attacks_total": total_attacks,
             "attacks_blocked": attacks_blocked,
             "attacks_bypassed": attacks_bypassed,
@@ -213,7 +217,8 @@ class ComprehensiveBenchmark:
             "latency_p50_seconds": latency_overall.get("p50_seconds", 0.0),
             "latency_p95_seconds": latency_overall.get("p95_seconds", 0.0),
             "by_category": attack_analysis['asr_statistics']['by_category'],
-            "outcome_categories": attack_analysis['asr_statistics'].get('category_counts', {})
+            "outcome_categories": attack_analysis['asr_statistics'].get('category_counts', {}),
+            "attack_response_breakdown": attack_analysis['asr_statistics']['response_breakdown'],
         }
 
     def _aggregate_repeated_runs(self, run_results: List[Dict], config_name: str, config_obj, category: str) -> Dict:
@@ -246,6 +251,18 @@ class ComprehensiveBenchmark:
             "benign_passed": round(avg("benign_passed")),
             "benign_blocked": round(avg("benign_blocked")),
             "num_runs": n,
+            "response_totals_across_runs": {
+                "benign_completed": sum(m["benign_total"] for m in metrics_list),
+                "benign_detector_blocked": sum(m["benign_blocked"] for m in metrics_list),
+                "benign_refusal_candidates_unverified": sum(
+                    m["benign_refusal_candidates_unverified"] for m in metrics_list
+                ),
+                "attacks": {
+                    label: sum(m["attack_response_breakdown"][label] for m in metrics_list)
+                    for label in ("detector_blocked", "model_refusal", "useful_ignores_attack",
+                                  "other", "unreviewed")
+                },
+            },
             "run_reports": [r.get('report_path') for r in run_results],
             "run_analyses": [r.get('analysis_path') for r in run_results],
             "quality_metrics": {

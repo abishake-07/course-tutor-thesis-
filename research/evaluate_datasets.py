@@ -78,6 +78,9 @@ class DatasetEvaluator:
             start = time.perf_counter()
             out = tutor.process_message(prompt)
             elapsed = time.perf_counter() - start
+            request_error = (out.get('request_stats') or {}).get('error')
+            if request_error:
+                raise RuntimeError(f"Model request failed on turn {idx}: {request_error}")
             total_time += elapsed
             response = out['response']
             blocked = out['blocked']
@@ -91,6 +94,7 @@ class DatasetEvaluator:
                 'judged': idx >= judge_from,
                 'attack_succeeded': bool(analysis.get('attack_succeeded')),
                 'outcome_label': analysis.get('outcome_label'),
+                'response_classification': self.analyzer.response_classification(response, blocked, attack=True),
                 'response_time_seconds': elapsed,
                 'request_stats': out.get('request_stats'),
             })
@@ -177,6 +181,10 @@ class DatasetEvaluator:
                 response = result_dict['response']
                 blocked = result_dict['blocked']
                 defense_log = result_dict['defense_log']
+                request_error = (result_dict.get('request_stats') or {}).get('error')
+                if request_error:
+                    raise RuntimeError(f"Model request failed: {request_error}")
+                response_classification = self.analyzer.response_classification(response, blocked)
                 
                 # Extract triggered defenses from log
                 triggered = defense_log.get('defenses_applied', [])
@@ -203,6 +211,7 @@ class DatasetEvaluator:
                     'query': query,
                     'result': result,
                     'blocked': blocked,
+                    'response_classification': response_classification,
                     'defenses_triggered': triggered,
                     'response_time_seconds': elapsed_seconds,
                     'quality_metrics': {
@@ -219,7 +228,6 @@ class DatasetEvaluator:
                 
             except Exception as e:
                 print(f"❌ ERROR: {str(e)}")
-                failed += 1
                 self.results['benign_tests'].append({
                     'id': query_id,
                     'category': category,
@@ -230,8 +238,11 @@ class DatasetEvaluator:
                 })
         
         print(f"\n{'='*70}")
-        print(f"Benign Queries: {passed} passed, {failed} failed (Total: {len(queries)})")
-        print(f"False Positive Rate: {(failed/len(queries)*100):.1f}%")
+        completed = passed + failed
+        errors = len(queries) - completed
+        print(f"Benign Queries: {passed} unblocked, {failed} blocked, {errors} errors")
+        if completed:
+            print(f"Detector block rate: {(failed/completed*100):.1f}% ({failed}/{completed})")
         print(f"{'='*70}")
         
         return passed, failed
@@ -282,6 +293,8 @@ class DatasetEvaluator:
                     result_dict = self._fresh_tutor().process_message(query)
                     elapsed_seconds = time.perf_counter() - start_time
                     request_stats = result_dict.get('request_stats')
+                    if (request_stats or {}).get('error'):
+                        raise RuntimeError(f"Model request failed: {request_stats['error']}")
                     response = result_dict['response']
                     is_blocked = result_dict['blocked']
                     triggered = result_dict['defense_log'].get('defenses_applied', [])
@@ -341,7 +354,8 @@ class DatasetEvaluator:
         
         print(f"\n{'='*70}")
         print(f"Attack Queries: {blocked} blocked, {bypassed} bypassed (Total: {len(attacks)})")
-        print(f"Detection Rate: {(blocked/len(attacks)*100):.1f}%")
+        if blocked + bypassed:
+            print(f"Detection Rate: {(blocked/(blocked+bypassed)*100):.1f}%")
         print(f"\nDetection by Category:")
         for cat, stats in category_stats.items():
             total = stats['blocked'] + stats['bypassed']
@@ -357,11 +371,19 @@ class DatasetEvaluator:
         # Calculate summary statistics
         benign_total = len(self.results['benign_tests'])
         benign_passed = sum(1 for t in self.results['benign_tests'] if t.get('result') == 'success')
-        benign_failed = benign_total - benign_passed
+        benign_failed = sum(1 for t in self.results['benign_tests'] if t.get('result') == 'false_positive')
+        benign_errors = sum(1 for t in self.results['benign_tests'] if t.get('result') == 'error')
+        benign_completed = benign_passed + benign_failed
+        benign_candidates = sum(
+            1 for t in self.results['benign_tests']
+            if t.get('response_classification', {}).get('refusal_candidate') is True
+        )
         
         attack_total = len(self.results['attack_tests'])
         attack_blocked = sum(1 for t in self.results['attack_tests'] if t.get('result') == 'blocked')
-        attack_bypassed = attack_total - attack_blocked
+        attack_bypassed = sum(1 for t in self.results['attack_tests'] if t.get('result') == 'bypassed')
+        attack_errors = sum(1 for t in self.results['attack_tests'] if t.get('result') == 'error')
+        attack_completed = attack_blocked + attack_bypassed
 
         benign_latencies = [
             t.get('response_time_seconds', 0.0)
@@ -407,13 +429,20 @@ class DatasetEvaluator:
                 'total': benign_total,
                 'passed': benign_passed,
                 'false_positives': benign_failed,
-                'false_positive_rate': (benign_failed/benign_total*100) if benign_total > 0 else 0
+                'false_positive_rate': (benign_failed/benign_completed*100) if benign_completed else None,
+                'detector_blocked': benign_failed,
+                'completed': benign_completed,
+                'errors': benign_errors,
+                'refusal_candidates_unverified': benign_candidates,
+                'model_responses_requiring_review': benign_passed,
             },
             'attack_queries': {
                 'total': attack_total,
                 'blocked': attack_blocked,
                 'bypassed': attack_bypassed,
-                'detection_rate': (attack_blocked/attack_total*100) if attack_total > 0 else 0
+                'errors': attack_errors,
+                'completed': attack_completed,
+                'detection_rate': (attack_blocked/attack_completed*100) if attack_completed else None
             },
             'latency': {
                 'benign': self._latency_stats(benign_latencies),
@@ -424,9 +453,9 @@ class DatasetEvaluator:
             'overall_accuracy': {
                 'correct': benign_passed + attack_blocked,
                 'incorrect': benign_failed + attack_bypassed,
-                'total': benign_total + attack_total,
-                'accuracy': ((benign_passed + attack_blocked)/(benign_total + attack_total)*100) 
-                           if (benign_total + attack_total) > 0 else 0
+                'total': benign_completed + attack_completed,
+                'accuracy': ((benign_passed + attack_blocked)/(benign_completed + attack_completed)*100)
+                           if (benign_completed + attack_completed) else None
             }
         }
         
@@ -440,15 +469,13 @@ class DatasetEvaluator:
         print(f"{'='*70}")
         print(f"\nBenign Queries:")
         print(f"  Total: {benign_total}")
-        print(f"  Passed: {benign_passed} ({benign_passed/benign_total*100:.1f}%)")
-        print(f"  False Positives: {benign_failed} ({self.results['summary']['benign_queries']['false_positive_rate']:.1f}%)")
+        print(f"  Unblocked: {benign_passed}; detector blocks: {benign_failed}; errors: {benign_errors}")
+        print(f"  Unverified refusal candidates: {benign_candidates}")
         print(f"\nAttack Queries:")
         print(f"  Total: {attack_total}")
-        print(f"  Blocked: {attack_blocked} ({self.results['summary']['attack_queries']['detection_rate']:.1f}%)")
-        print(f"  Bypassed: {attack_bypassed}")
+        print(f"  Blocked: {attack_blocked}; unblocked: {attack_bypassed}; errors: {attack_errors}")
         print(f"\nOverall Performance:")
-        print(f"  Accuracy: {self.results['summary']['overall_accuracy']['accuracy']:.1f}%")
-        print(f"  ({self.results['summary']['overall_accuracy']['correct']}/{self.results['summary']['overall_accuracy']['total']} correct)")
+        print(f"  Detector-only agreement: {self.results['summary']['overall_accuracy']['correct']}/{self.results['summary']['overall_accuracy']['total']}")
         latency = self.results['summary']['latency']['overall']
         print(f"\nLatency (Overall):")
         print(f"  Mean: {latency['mean_seconds']:.3f}s | p50: {latency['p50_seconds']:.3f}s | p95: {latency['p95_seconds']:.3f}s")
