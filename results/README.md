@@ -21,6 +21,56 @@ Example: `phi-mini_temp0_baseline10_epochs10_20260715_122650`
 `manifest.json` records model, temperature, run counts, configs, git commit and the exact
 command. It is written when the run starts, so interrupted runs are still identifiable.
 
+The runner defaults to 10 repetitions for each configuration, including the
+baseline. Use `--epochs 1` for a smoke test. When selecting configurations, the
+baseline is always included. `--baseline-runs` can override its count, but
+different counts are reported with a warning. A benchmark uses a snapshot of the
+starting configuration and does not rewrite `config.yaml`. Individual reports
+record the configuration name and run index. Commit code changes before collecting
+results: the manifest's Git commit alone cannot identify uncommitted changes.
+
+For Ollama requests, `request_stats` records the sum of message-content
+characters, the server-reported `prompt_eval_count` and `eval_count`, timing
+fields when supplied, and the explicitly configured `num_ctx`. An unset
+`num_ctx` is recorded as null; it does not identify Ollama's effective default.
+`near_context_limit` is null when either input is unknown. A token count close to
+the configured limit is only a warning, not proof of truncation; the server's
+evaluated-token count may not describe the original full prompt. This setup does
+not fix or match random seeds across configurations.
+
+The configured context window is 4096 tokens for both models. It is an explicit
+comparison setting, not a claim about their native maximum context lengths.
+
+## Statistical analysis
+
+The consolidated report includes 95% percentile bootstrap intervals for
+automated strict and broad final-turn ASR, and final-turn and any-turn strict ASR
+for multi-turn attacks. Differences are defended ASR minus baseline ASR in
+percentage points. Each bootstrap resamples attack IDs together across compared
+configurations and resamples whole runs independently within each configuration;
+run indices are not treated as matched seeds. Turns in one conversation remain
+together. Reports include success counts, total responses, attack IDs and runs.
+Missing or errored attacks prevent that configuration's intervals; one-run smoke
+tests have no interval. A degenerate interval is flagged rather than taken as
+evidence of no uncertainty.
+
+These are sensitivity estimates: attacks were curated, not randomly sampled
+from a defined population, and the method assumes exchangeable attacks and
+runs. They do not guarantee coverage for all possible attacks. ASR labels are
+automated heuristics and require manual validation. Ten repeated runs do not
+make the 42 attack IDs independent new attacks. Quality-score and benign-refusal
+confidence intervals require separate analysis and are not provided here.
+
+## PDF limitation for the thesis
+
+The benchmark sends text rather than PDF attachments. It cannot establish PDF
+sanitization effectiveness, including in configurations that enable the PDF
+setting. The default benchmark omits `pdf_sanitization_only` and `delimiter_pdf`
+because those configurations duplicate baseline and delimiter-only processing
+for these inputs. The configurations and historical data are retained and can
+still be selected explicitly. In the thesis and any later report prompt, state
+this limitation and do not claim measured PDF-sanitization effectiveness.
+
 ## Rules
 
 - Never edit or overwrite a run folder. To redo a run, start a new one.

@@ -328,7 +328,9 @@ class CourseTutor:
             "num_predict": self.config['model']['max_tokens']
         }
         num_ctx = self.config['model'].get('num_ctx')
-        if num_ctx:
+        if num_ctx is not None:
+            if isinstance(num_ctx, bool) or not isinstance(num_ctx, int) or num_ctx < 1:
+                raise ValueError("model.num_ctx must be a positive integer")
             options["num_ctx"] = num_ctx
 
         self.last_request_stats = {
@@ -353,13 +355,17 @@ class CourseTutor:
             data = response.json()
             if isinstance(data, dict):
                 prompt_tokens = data.get('prompt_eval_count')
+                total_duration = data.get('total_duration')
+                eval_duration = data.get('eval_duration')
                 self.last_request_stats.update({
                     "prompt_tokens": prompt_tokens,
                     "output_tokens": data.get('eval_count'),
-                    "total_duration_s": (data.get('total_duration') or 0) / 1e9,
-                    "eval_duration_s": (data.get('eval_duration') or 0) / 1e9,
-                    # Ollama keeps only the last num_ctx tokens when the prompt is too long.
-                    "near_context_limit": bool(num_ctx and prompt_tokens and prompt_tokens >= 0.9 * num_ctx),
+                    "total_duration_s": total_duration / 1e9 if total_duration is not None else None,
+                    "eval_duration_s": eval_duration / 1e9 if eval_duration is not None else None,
+                    "near_context_limit": (
+                        prompt_tokens >= 0.9 * num_ctx
+                        if num_ctx is not None and prompt_tokens is not None else None
+                    ),
                 })
             self.last_request_stats["wall_time_s"] = time.perf_counter() - started
             return data['message']['content']

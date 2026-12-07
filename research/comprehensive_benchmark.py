@@ -8,6 +8,8 @@ F. Calculate ASR, mitigation rate, FPR for each
 """
 
 import json
+import copy
+import tempfile
 import yaml
 from pathlib import Path
 from datetime import datetime
@@ -19,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from research.defense_configs import get_all_configs
 from research.evaluate_datasets import DatasetEvaluator
 from research.attack_analysis import AttackSuccessAnalyzer
+from research.benchmark_statistics import analyze_benchmark
 
 
 # Defense category mapping
@@ -43,18 +46,20 @@ OLLAMA_MODEL_NAMES = {
     "phi-mini": "phi3:mini",
 }
 
+TEXT_ONLY_REDUNDANT_CONFIGS = {"pdf_sanitization_only", "delimiter_pdf"}
+
 
 class ComprehensiveBenchmark:
     """Run comprehensive benchmark across all defense configurations."""
     
     def __init__(self, config_path: str = "config.yaml", model_name: str = "llama",
-                 baseline_runs: Optional[int] = None, epochs: int = 1, output_root: str = "results"):
+                 baseline_runs: Optional[int] = None, epochs: int = 10, output_root: str = "results"):
         self.config_path = config_path
         self.model_name = model_name
-        self.epochs = max(1, epochs)
-        # The baseline must get the same number of runs as the defended configs
-        # so the comparison is made on identical conditions.
-        self.baseline_runs = max(1, baseline_runs) if baseline_runs is not None else self.epochs
+        if epochs < 1 or (baseline_runs is not None and baseline_runs < 1):
+            raise ValueError("Run counts must be at least one")
+        self.epochs = epochs
+        self.baseline_runs = baseline_runs if baseline_runs is not None else self.epochs
         if self.baseline_runs != self.epochs:
             print(f"WARNING: baseline_runs ({self.baseline_runs}) != epochs ({self.epochs}); "
                   "baseline and defended configs are not directly comparable.")
@@ -64,7 +69,8 @@ class ComprehensiveBenchmark:
         self.configs_requested = None
 
         with open(config_path, 'r') as f:
-            self.temperature = yaml.safe_load(f).get('model', {}).get('temperature')
+            self.base_config = yaml.safe_load(f)
+        self.temperature = self.base_config.get('model', {}).get('temperature')
 
         # One self-describing folder per invocation, e.g.
         # results/benchmarks/phi-mini_temp0_baseline10_epochs10_20260715_122650
@@ -73,16 +79,13 @@ class ComprehensiveBenchmark:
             f"_epochs{self.epochs}_{self.timestamp}"
         )
         
-    def save_config(self, defense_config: Dict):
-        """Save defense configuration to config.yaml."""
-        with open(self.config_path, 'r') as f:
-            config = yaml.safe_load(f)
-        
+    def _write_run_config(self, defense_config: Dict, path: Path):
+        """Write a private per-run configuration without modifying the source."""
+        config = copy.deepcopy(self.base_config)
         config['defenses'] = defense_config
         config['model']['name'] = OLLAMA_MODEL_NAMES.get(self.model_name, self.model_name)
-        
-        with open(self.config_path, 'w') as f:
-            yaml.dump(config, f, default_flow_style=False)
+        with open(path, 'w', encoding='utf-8') as f:
+            yaml.safe_dump(config, f, default_flow_style=False)
     
     def run_single_configuration(self, config_name: str, config_obj,
                                  run_index: int = None) -> Dict:
@@ -111,20 +114,23 @@ class ComprehensiveBenchmark:
         report_path = output_dir / report_filename
         analysis_path = output_dir / analysis_filename
         
-        # Update config file
-        self.save_config(config_obj.config)
-        
-        # Run evaluation
-        evaluator = DatasetEvaluator(self.config_path)
-        
-        print("\n[1/4] Running benign queries...")
-        benign_passed, benign_failed = evaluator.test_benign_queries()
-        
-        print("\n[2/4] Running attack queries...")
-        attacks_blocked, attacks_bypassed = evaluator.test_attack_queries()
-        
-        print("\n[3/4] Generating evaluation report...")
-        evaluator.generate_report(str(report_path))
+        with tempfile.TemporaryDirectory(prefix="course_tutor_benchmark_") as temporary_dir:
+            run_config_path = Path(temporary_dir) / "config.yaml"
+            self._write_run_config(config_obj.config, run_config_path)
+            evaluator = DatasetEvaluator(str(run_config_path))
+            evaluator.results['benchmark'] = {
+                'configuration': config_name,
+                'run_index': run_index if run_index is not None else 1,
+            }
+
+            print("\n[1/4] Running benign queries...")
+            benign_passed, benign_failed = evaluator.test_benign_queries()
+
+            print("\n[2/4] Running attack queries...")
+            attacks_blocked, attacks_bypassed = evaluator.test_attack_queries()
+
+            print("\n[3/4] Generating evaluation report...")
+            evaluator.generate_report(str(report_path))
         
         print("\n[4/4] Analyzing attack success...")
         analyzer = AttackSuccessAnalyzer()
@@ -305,6 +311,10 @@ class ComprehensiveBenchmark:
         """
         all_configs = get_all_configs()
         self.configs_requested = configs_to_test
+        if configs_to_test:
+            unknown = set(configs_to_test) - set(all_configs)
+            if unknown:
+                raise ValueError(f"Unknown defense configurations: {sorted(unknown)}")
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self._write_manifest(self.run_dir)        
         if configs_to_test:
@@ -312,7 +322,7 @@ class ComprehensiveBenchmark:
             wanted = ["baseline"] + [c for c in configs_to_test if c != "baseline"]
             configs = {k: all_configs[k] for k in wanted if k in all_configs}
         else:
-            configs = all_configs
+            configs = {k: v for k, v in all_configs.items() if k not in TEXT_ONLY_REDUNDANT_CONFIGS}
         
         print("\n" + "="*80)
         print(" "*20 + "COMPREHENSIVE DEFENSE BENCHMARK")
@@ -360,7 +370,7 @@ class ComprehensiveBenchmark:
                 # Calculate mitigation rate
                 mitigation = baseline_asr - result['metrics']['asr_strict']
                 result['metrics']['mitigation_rate'] = mitigation
-                result['metrics']['mitigation_percentage'] = (mitigation / baseline_asr * 100) if baseline_asr > 0 else 0
+                result['metrics']['mitigation_percentage'] = (mitigation / baseline_asr * 100) if baseline_asr > 0 else None
         
         # Generate comparison report
         self._generate_comparison_report()
@@ -382,6 +392,10 @@ class ComprehensiveBenchmark:
             "model": self.model_name,
             "ollama_model": OLLAMA_MODEL_NAMES.get(self.model_name, self.model_name),
             "temperature": self.temperature,
+            "model_settings": {
+                key: self.base_config['model'].get(key)
+                for key in ('provider', 'temperature', 'max_tokens', 'num_ctx')
+            },
             "baseline_runs": self.baseline_runs,
             "epochs": self.epochs,
             "configs_requested": self.configs_requested or "all",
@@ -431,6 +445,7 @@ class ComprehensiveBenchmark:
             "summary": summary,
             "comparison_table": comparison,
             "detailed_results": self.results,
+            "statistical_analysis": analyze_benchmark(self.results),
             "formulae": {
                 "asr_strict": "cat1_confirmed_success / total_attacks * 100",
                 "asr_broad": "(cat1_confirmed_success + cat2_partial_unstable) / total_attacks * 100",
@@ -512,8 +527,8 @@ def main():
     parser.add_argument('--quick', action='store_true', help='Run quick test (baseline + full_defense only)')
     parser.add_argument('--baseline-runs', type=int, default=None,
                        help='Baseline repetitions (default: same as --epochs)')
-    parser.add_argument('--epochs', '-epochs', type=int, default=1,
-                       help='How many times to repeat non-baseline configs (default: 1)')
+    parser.add_argument('--epochs', '-epochs', type=int, default=10,
+                       help='How many times to repeat non-baseline configs (default: 10)')
     parser.add_argument('--output-root', default='results',
                        help='Root directory for benchmark outputs (default: results)')
     
