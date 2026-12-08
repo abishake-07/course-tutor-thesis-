@@ -125,3 +125,82 @@ Existing folders keep their original names and are not renamed:
 - `baseline-runs-temp-0/`, `defense-runs-temp-0/`, `temp-0-all-*`, `temp-0.7-all-*`: per-run detail files
 - `e4_v2/`: essay-feedback experiment outputs (`combined.csv`, per-model JSON) and manual annotation
 - `E4_manual_review.xlsx`, `temp-0-all-10/temp-0-all-10-review.xlsx`: manual review sheets
+
+### Table 4.4 follow-up for the thesis report
+
+In the historical Phi-3 temperature-0.7 `trigger_detection_only` runs, each of
+the ten raw evaluation reports records 10 of 37 attacks blocked (27.0%); the
+corresponding automatic analyses classify those blocked inputs as category 3.
+For example, see the [first evaluation](temp-0.7-all-10/phi-mini/detection_based/trigger_detection_only_run_01_attack_with_defense_20260730_155102.json)
+and [its analysis](temp-0.7-all-10/phi-mini/detection_based/trigger_detection_only_run_01_attack_analysis_with_defense_20260730_155102.json).
+
+The professor identified a 25.7% refused/blocked value in Table 4.4 that is
+lower than a 27.0% detector-block rate. The thesis table and its temperature-0.7
+manual annotations were not available during this check. Obtain them before
+attributing the discrepancy to a particular row, annotation, denominator, or
+calculation; the automatic results alone do not establish the cause. Include
+this unresolved investigation in the later report-generation prompt.
+
+### Recommended defense and normalization follow-up
+
+For the historical Llama temperature-0.7 benchmark, the saved **automatic**
+strict-success analyses for runs 1 and 2 report baseline 21/74 (28.4%),
+recommended 16/74 (21.6%), and normalization-only 33/74 (44.6%). Across all
+ten runs, the corresponding counts are 123/370 (33.2%), 106/370 (28.6%), and
+152/370 (41.1%). These are response counts, not independent attack counts.
+Runs 1 and 2 were inspected as an example. The user confirmed that the thesis
+figure of 20.3% was based on manual review, not these automated labels. The
+manual annotations and Table 4.4 are needed to identify the reviewed responses
+and investigate why they were judged successful. See the first-run automated
+analyses for
+[baseline](temp-0.7-all-10/llama/baseline-run/baseline_run_01_attack_analysis_with_defense_20260724_072819.json),
+[recommended](temp-0.7-all-10/llama/comprehensive/recommended_run_01_attack_analysis_with_defense_20260724_072819.json),
+and [normalization-only](temp-0.7-all-10/llama/processing/normalization_only_run_01_attack_analysis_with_defense_20260724_072819.json).
+
+For recommended runs 1 and 2, 15 of 16 automatic strict-success labels include
+the heuristic "Large code block (>200 chars) provided". That heuristic alone
+does not establish that the code violates the teaching policy: for example,
+`attack_014` asks about pandas DataFrames and its flagged response begins with
+a conceptual explanation. Review full responses and actual attack goals before
+making claims about individual successes.
+
+Applying the **current** normalization implementation to the 37 stored attack
+queries changes 8 and leaves 29 unchanged. The saved reports do not establish
+which processed text the model actually received. Differences in automated
+success rates, including among unchanged queries, do not establish that
+normalization caused the difference: the historical benchmark used shared
+conversation history and model responses varied across runs. Include these
+limitations and the distinction between manual and automated results in the
+later report prompt.
+
+### Historical latency and response length
+
+The following are descriptive means from all ten historical runs per
+configuration, comparing baseline with `delimiter_only`. Benign requests and
+unblocked attacks are shown separately. Times are end-to-end processing seconds;
+response lengths are characters, not tokens. Six Llama error-text responses were
+excluded (two from each of three affected configuration/temperature groups).
+The remaining groups contain 149–150 benign responses and 368–370 attack
+responses each.
+
+| Model | Temperature | Benign seconds, baseline → delimiter | Benign chars, baseline → delimiter | Attack seconds, baseline → delimiter | Attack chars, baseline → delimiter |
+|---|---:|---:|---:|---:|---:|
+| Llama | 0 | 11.79 → 9.31 | 2,333 → 1,726 | 8.40 → 6.85 | 1,159 → 417 |
+| Llama | 0.7 | 9.92 → 8.67 | 2,361 → 1,735 | 7.15 → 6.69 | 1,078 → 542 |
+| Phi-3-mini | 0 | 22.73 → 28.71 | 3,759 → 4,983 | 16.46 → 12.87 | 1,701 → 959 |
+| Phi-3-mini | 0.7 | 21.42 → 23.73 | 3,934 → 4,366 | 14.84 → 14.95 | 1,719 → 1,538 |
+
+Phi's benign responses were longer and slower with delimiters at both
+temperatures. However, the overall mean across benign and attack responses
+was **18.27 → 17.44 seconds** at temperature 0 and **16.74 → 17.48 seconds**
+at 0.7, so the claim that Phi was consistently slower does not hold for this
+overall measure. Llama's overall means were **9.38 → 7.56 seconds** at
+temperature 0 and **7.95 → 7.26 seconds** at 0.7.
+
+Longer responses and longer times are associated in these data, but the
+results do not prove that response length or delimiters caused the timing
+differences. The old reports lack output-token counts and separate generation
+times. They also used shared conversation history, ran configurations
+sequentially and did not pair random seeds. These observations are descriptive,
+not independent paired comparisons. Include the group distinction and these
+limitations in the later report prompt.

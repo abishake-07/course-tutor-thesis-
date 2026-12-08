@@ -1,4 +1,6 @@
 import json
+import io
+from contextlib import redirect_stdout
 
 import pytest
 
@@ -40,7 +42,8 @@ def test_benign_blocks_and_errors_are_separate_from_refusal_candidates(tmp_path)
                     for q in ("refusal", "block", "error")]
     }
 
-    assert evaluator.test_benign_queries() == (1, 1)
+    with io.TextIOWrapper(io.BytesIO(), encoding="cp1252") as stdout, redirect_stdout(stdout):
+        assert evaluator.test_benign_queries() == (1, 1)
     evaluator.generate_report(str(tmp_path / "report.json"))
     summary = evaluator.results["summary"]["benign_queries"]
     assert summary["detector_blocked"] == 1

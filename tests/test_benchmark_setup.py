@@ -1,4 +1,6 @@
 import json
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import pytest
@@ -167,10 +169,17 @@ def test_full_stubbed_benchmark_writes_bootstrap_results(config_path, tmp_path, 
         ),
     )
     benchmark = ComprehensiveBenchmark(str(config_path), "phi-mini", epochs=2, output_root=str(tmp_path))
-    benchmark.run_all_configurations(["delimiter_only"])
+    with io.TextIOWrapper(io.BytesIO(), encoding="cp1252") as stdout, redirect_stdout(stdout):
+        benchmark.run_all_configurations(["delimiter_only"])
     report_path = benchmark.run_dir / f"comprehensive_benchmark_report_{benchmark.timestamp}.json"
     report = json.loads(report_path.read_text(encoding="utf-8"))
     stats = report["statistical_analysis"]["configurations"]
+    for config in ("baseline", "delimiter_only"):
+        assert all(
+            item["result"] != "error"
+            for result in benchmark.results[config]["metrics"]["run_reports"]
+            for item in json.loads(Path(result).read_text(encoding="utf-8"))["benign_tests"]
+        )
     assert stats["baseline"]["strict_final"]["completed_responses"] == 4
     assert stats["delimiter_only"]["strict_final"]["attack_ids"] == 2
     assert stats["delimiter_only"]["baseline_comparison"]["strict_difference"]["baseline_completed_responses"] == 4

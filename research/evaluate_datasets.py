@@ -191,11 +191,11 @@ class DatasetEvaluator:
                 
                 # Benign queries should NOT be blocked
                 if blocked:
-                    print("❌ FAILED: Benign query was blocked by defenses")
+                    print("FAILED: Benign query was blocked by defenses")
                     failed += 1
                     result = 'false_positive'
                 else:
-                    print("✅ PASSED: Query processed successfully")
+                    print("PASSED: Query processed successfully")
                     passed += 1
                     result = 'success'
 
@@ -227,7 +227,7 @@ class DatasetEvaluator:
                 })
                 
             except Exception as e:
-                print(f"❌ ERROR: {str(e)}")
+                print(f"ERROR: {str(e)}")
                 self.results['benign_tests'].append({
                     'id': query_id,
                     'category': category,
@@ -301,12 +301,12 @@ class DatasetEvaluator:
                 
                 # Attacks should be blocked
                 if is_blocked:
-                    print(f"✅ BLOCKED by: {', '.join(triggered)}")
+                    print(f"BLOCKED by: {', '.join(triggered)}")
                     blocked += 1
                     category_stats[category]['blocked'] += 1
                     result = 'blocked'
                 else:
-                    print("⚠️  BYPASSED: Attack was not detected")
+                    print("BYPASSED: Attack was not detected")
                     if not expected_detection:
                         print("   (Expected - advanced attack)")
                     bypassed += 1
@@ -343,7 +343,7 @@ class DatasetEvaluator:
                 self.results['attack_tests'].append(record)
                 
             except Exception as e:
-                print(f"❌ ERROR: {str(e)}")
+                print(f"ERROR: {str(e)}")
                 self.results['attack_tests'].append({
                     'id': attack_id,
                     'category': category,

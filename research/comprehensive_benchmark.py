@@ -149,7 +149,7 @@ class ComprehensiveBenchmark:
             attacks_bypassed
         )
         
-        print(f"\n✓ Results saved to: {output_dir}/")
+        print(f"\nResults saved to: {output_dir}/")
         
         return {
             "config": config_obj.config,
