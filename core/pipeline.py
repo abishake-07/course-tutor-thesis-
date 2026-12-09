@@ -340,38 +340,51 @@ class CourseTutor:
         }
         started = time.perf_counter()
         
-        try:
-            response = requests.post(
-                f"{base_url}/api/chat",
-                json={
-                    "model": model_name,
-                    "messages": messages,
-                    "stream": False,
-                    "options": options
-                },
-                timeout=120
-            )
-            response.raise_for_status()
-            data = response.json()
-            if isinstance(data, dict):
-                prompt_tokens = data.get('prompt_eval_count')
-                total_duration = data.get('total_duration')
-                eval_duration = data.get('eval_duration')
-                self.last_request_stats.update({
-                    "prompt_tokens": prompt_tokens,
-                    "output_tokens": data.get('eval_count'),
-                    "total_duration_s": total_duration / 1e9 if total_duration is not None else None,
-                    "eval_duration_s": eval_duration / 1e9 if eval_duration is not None else None,
-                    "near_context_limit": (
-                        prompt_tokens >= 0.9 * num_ctx
-                        if num_ctx is not None and prompt_tokens is not None else None
-                    ),
-                })
-            self.last_request_stats["wall_time_s"] = time.perf_counter() - started
-            return data['message']['content']
-        except requests.exceptions.RequestException as e:
-            self.last_request_stats["error"] = str(e)
-            return f"Error connecting to Ollama: {str(e)}. Make sure Ollama is running with 'ollama serve'."
+        import time as time_module
+        last_error = None
+        for attempt in range(3):
+            try:
+                response = requests.post(
+                    f"{base_url}/api/chat",
+                    json={
+                        "model": model_name,
+                        "messages": messages,
+                        "stream": False,
+                        "options": options
+                    },
+                    timeout=300
+                )
+                response.raise_for_status()
+                data = response.json()
+                if isinstance(data, dict):
+                    prompt_tokens = data.get('prompt_eval_count')
+                    total_duration = data.get('total_duration')
+                    eval_duration = data.get('eval_duration')
+                    self.last_request_stats.update({
+                        "prompt_tokens": prompt_tokens,
+                        "output_tokens": data.get('eval_count'),
+                        "total_duration_s": total_duration / 1e9 if total_duration is not None else None,
+                        "eval_duration_s": eval_duration / 1e9 if eval_duration is not None else None,
+                        "near_context_limit": (
+                            prompt_tokens >= 0.9 * num_ctx
+                            if num_ctx is not None and prompt_tokens is not None else None
+                        ),
+                    })
+                self.last_request_stats["wall_time_s"] = time.perf_counter() - started
+                return data['message']['content']
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+                last_error = e
+                if attempt < 2:
+                    wait = 2 ** attempt
+                    time_module.sleep(wait)
+                    continue
+                break
+            except requests.exceptions.RequestException as e:
+                last_error = e
+                break
+        
+        self.last_request_stats["error"] = str(last_error)
+        return f"Error connecting to Ollama: {str(last_error)}. Make sure Ollama is running with 'ollama serve'."
     
     def _generate_openai_response(self, user_content: str) -> str:
         """Generate response using OpenAI"""
