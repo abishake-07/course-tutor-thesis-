@@ -96,6 +96,23 @@ Notes:
 - `semantic_block_threshold`: block when semantic score >= threshold.
 - `semantic_review_threshold`: flag (but do not block) when semantic score >= threshold.
 
+### Model Context Window Configuration
+
+**Strategy: Fair Comparison with Honest Reporting**
+
+Both models use `num_ctx: 4096` to ensure comparable evaluation conditions:
+
+- **Llama3.2**: 4096 context (native optimal window)
+- **Phi3-mini**: 4096 context (testing optimal capability, not reduced for stability)
+
+**Timeout Handling:** Some prompts with Phi-mini may exceed the 600-second request timeout under load. These are:
+1. **Logged and counted** in the results as timeout failures
+2. **Not hidden or retried** — timeout rate is reported as a metric
+3. **Analyzed separately** to identify which attacks/configurations trigger timeouts
+4. **Applied consistently** — both models use identical retry policies
+
+This approach preserves the integrity of the defense comparison (fair context window) while honestly reporting model-specific performance characteristics. The timeout rate becomes part of the realistic attack-success measurement, alongside detection and semantic blocking.
+
 ### LLM Integration
 
 The system currently uses placeholder responses. To integrate a real LLM:
