@@ -352,7 +352,7 @@ class CourseTutor:
                         "stream": False,
                         "options": options
                     },
-                    timeout=300
+                    timeout=600
                 )
                 response.raise_for_status()
                 data = response.json()
